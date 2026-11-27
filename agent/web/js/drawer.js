@@ -74,6 +74,23 @@
 
     elements.actions.append(instructionsBtn);
 
+    const automationsBtn = window.DomUtils.el('button', {
+      type: 'button',
+      class: 'drawer-action-btn'
+    },
+      window.DomUtils.el('i', { class: 'bi bi-clock-history' }),
+      'Automations'
+    );
+
+    automationsBtn.addEventListener('click', () => {
+      if (window.Automations) {
+        window.Automations.open();
+      }
+      closeOnMobile();
+    });
+
+    elements.actions.append(automationsBtn);
+
     if (window.APP_CONFIG.features.temporaryChat) {
       const tempChat = window.DomUtils.el('button', { type: 'button', class: 'drawer-action-btn' },
         window.DomUtils.el('i', { class: 'bi bi-hourglass-split' }),

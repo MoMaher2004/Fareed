@@ -61,13 +61,7 @@ window.APP_CONFIG = {
     maxMessageHistoryRender: 500
   },
 
-  drawer: {
-    customActions: [
-      { id: 'models', label: 'Models', icon: 'bi-cpu' },
-      { id: 'projects', label: 'Projects', icon: 'bi-folder2' },
-      { id: 'settings', label: 'Settings', icon: 'bi-gear' }
-    ]
-  },
+  drawer: {},
 
   feedbackOptions: {
     positive: [

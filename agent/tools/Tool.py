@@ -109,6 +109,105 @@ class Tool:
         "get_instruction": tools.Instruction.get_instruction,
     }
 
+    async def planner(tasks):
+        task_ids = [task['id'] for task in tasks]
+
+        if len(task_ids) != len(set(task_ids)):
+            return {
+                'status': 'failed',
+                'error': 'Duplicate task IDs',
+                'results': {}
+            }
+
+        not_finished = set(task_ids)
+        results = {}
+
+        while not_finished:
+            made_progress = False
+
+            for task in tasks:
+                task_id = task['id']
+
+                if task_id not in not_finished:
+                    continue
+
+                dependencies = task['dependencies']
+
+                if not all(dep in results for dep in dependencies):
+                    continue
+
+                made_progress = True
+
+                try:
+                    function_name = task['function_name']
+                    arguments = task['arguments']
+
+                    tool_source = Tool.tools_map[function_name]
+
+                    if hasattr(tool_source, 'invoke'):
+                        result = tool_source.invoke(input=arguments)
+
+                    elif function_name == 'tools_pack':
+                        result = tool_source(
+                            arguments['pack_names'],
+                            modelName=modelName,
+                            schema=schema
+                        )
+
+                    else:
+                        result = tool_source(**arguments)
+
+                    if inspect.isawaitable(result):
+                        result = await result
+
+                    results[task_id] = {
+                        'status': 'success',
+                        'content': result
+                    }
+
+                    not_finished.remove(task_id)
+
+                except Exception:
+                    results[task_id] = {
+                        'status': 'error',
+                        'content': traceback.format_exc()
+                    }
+
+                    return {
+                        'status': 'failed',
+                        'results': results
+                    }
+
+            if not made_progress:
+                return {
+                    'status': 'failed',
+                    'error': (
+                        'Unresolved dependencies or dependency cycle: '
+                        f'{list(not_finished)}'
+                    ),
+                    'results': results
+                }
+
+        return {
+            'status': 'success',
+            'results': results
+        }
+
+    # async def execute_job(id):
+    #     async with DB.connection() as conn:
+    #         async with conn.cursor(row_factory=dict_row) as cursor:
+    #             job = await cursor.execute(
+    #                 f"""SELECT workflow_config FROM cron_jobs WHERE id = %s""",
+    #                 [id]
+    #             )
+    #             job = await cursor.fetchone()
+    #             results = await Tool.planner(workflow_config)
+    #             await cursor.execute(
+    #                 f"""INSERT INTO job_runs ('job_id', 'status', 'results') VALUES (%s, %s, %s)""",
+    #                 [id, results["status"], results["results"]]
+    #             )
+    #     return results
+
     async def execute_tool(tool_call_id: str, tool_request: dict, modelName: str = None, schema = []) -> dict:
         if tool_request['name'] not in Tool.tools_map:
             return {'type': 'tool_response', 'status': 'error', 'content': f"Tool '{tool_request['name']}' not found in tools_map"}

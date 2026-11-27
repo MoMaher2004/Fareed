@@ -7,6 +7,8 @@ import time
 import base64
 import traceback
 import asyncio
+import os
+from pathlib import Path
 
 
 class PythonRunner:
@@ -25,37 +27,43 @@ class PythonRunner:
         if len(PythonRunner.runners) >= 4:
             return "Error: Maximum number of runners reached. Please stop an existing runner before creating a new one."
         try:
+            Path(os.getenv("TEMP_DIR"), f"temp{len(PythonRunner.runners)}").mkdir(parents=True, exist_ok=True)
             p = subprocess.Popen(
                 [
                     "docker", "run",
                     "-i",
                     "--rm",
 
-                    # 🔐 Resource limits
+                    # Resource limits
                     "--memory", "1024m",
                     "--cpus", "1",
                     "--pids-limit", "128",
 
-                    # 🔒 Filesystem
+                    # Read-only root filesystem
                     "--read-only",
-                    "--tmpfs", "/tmp:rw,noexec,nosuid,size=64m",
 
-                    # ✅ Allow ONLY this directory
-                    "--mount", "type=bind,source=/home/maher/Desktop/Fareed/agent/tools/sandbox,target=/sandbox",
+                    # Only the two host directories are bind-mounted
+                    "--mount",
+                    f"type=bind,source={Path(Path.cwd(), os.getenv('TEMP_DIR'), f'temp{len(PythonRunner.runners)}')},target=/temp",
 
-                    # mask sensitive files
-                    "--mount", "type=bind,source=/dev/null,target=/etc/passwd,readonly",
-                    "--mount", "type=bind,source=/dev/null,target=/etc/shadow,readonly",
+                    "--mount",
+                    f"type=bind,source={Path(Path.cwd(), os.getenv('SHARED_DIR'))},target=/shared",
 
-                    # working directory
-                    "-w", "/sandbox",
+                    "--mount",
+                    "type=volume,source=fareed-python-packages,target=/home/sandboxuser/.local",
+                    
+                    # Use TEMP for temporary files
+                    "--env", "TMPDIR=/temp",
+                    "--env", "TMP=/temp",
+                    "--env", "TEMP=/temp",
+                    "--env", "PYTHONDONTWRITEBYTECODE=1",
 
-                    # 🔐 Security
+                    # Working directory
+                    "-w", "/shared",
+
+                    # Security
                     "--cap-drop", "ALL",
                     "--security-opt", "no-new-privileges",
-
-                    # 🌐 (optional) block internet
-                    # "--network", "none",
 
                     "python-sandbox-libs"
                 ],
@@ -84,7 +92,7 @@ class PythonRunner:
                 "queue": q
             })
             if PythonRunner.runners[-1]['process'].poll() is None:
-                return f"Runner created successfully. ID: {len(PythonRunner.runners)-1}"
+                return f"Runner created successfully. ID: {len(PythonRunner.runners)-1}. Your temporary directory is \"/temp\", and shared directory is \"/shared\""
             else:
                 return f"Error: Unknown error have occured."
         except Exception as e:
@@ -123,8 +131,63 @@ class PythonRunner:
 
             code = prepare_code(code, marker)
 
-            p.stdin.write(base64.b64encode(code.encode()).decode() + "\n__RUN__\n")
-            p.stdin.flush()
+            # p.stdin.write(base64.b64encode(code.encode()).decode() + "\n__RUN__\n")
+            # p.stdin.flush()
+
+            payload = base64.b64encode(code.encode()).decode() + "\n__RUN__\n"
+
+            def collect_output():
+                output = {"OUT": [], "ERR": []}
+                closed = set()
+                deadline = time.monotonic() + 5
+
+                while len(closed) < 2 and time.monotonic() < deadline:
+                    try:
+                        tag, line = q.get(timeout=0.2)
+                    except queue.Empty:
+                        continue
+
+                    if line is None:
+                        closed.add(tag)
+                    else:
+                        output[tag].append(line)
+
+                return (
+                    "".join(output["OUT"]),
+                    "".join(output["ERR"])
+                )
+
+            try:
+                if p.poll() is not None:
+                    stdout, stderr = collect_output()
+
+                    raise RuntimeError(
+                        f"Docker runner exited early "
+                        f"(exit code: {p.returncode})\n"
+                        f"stdout:\n{stdout}\n"
+                        f"stderr:\n{stderr}"
+                    )
+
+                # raise RuntimeError(
+                #     f"Docker runner exited early "
+                #     f"(exit code: {p.returncode})\n"
+                #     f"stdout:\n{stdout}\n"
+                #     f"stderr:\n{stderr}"
+                # )
+
+                p.stdin.write(payload)
+                p.stdin.flush()
+
+            except BrokenPipeError as exc:
+                stdout, stderr = collect_output()
+                # stdout, stderr = p.communicate()
+
+                raise RuntimeError(
+                    f"Docker runner closed stdin "
+                    f"(exit code: {p.returncode})\n"
+                    f"stdout:\n{stdout}\n"
+                    f"stderr:\n{stderr}"
+                ) from exc
 
             code_output = []
             stdout_eof = stderr_eof = False

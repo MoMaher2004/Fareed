@@ -445,6 +445,37 @@
       case 'models_list':
         window.Events.emit('server:models_list', data.models || {});
         break;
+      case 'cron_job_form':
+        window.Events.emit('server:cron_job_form', data);
+        break;
+
+      case 'cron_job_list':
+        window.Events.emit('server:cron_job_list', data);
+        break;
+
+      case 'cron_job_to_review':
+        window.Events.emit('server:cron_job_to_review', data);
+        break;
+
+      case 'cron_job_runs':
+        window.Events.emit('server:cron_job_runs', data);
+        break;
+
+      case 'cron_job_added':
+        window.Events.emit('server:cron_job_added', data);
+        break;
+
+      case 'cron_job_updated':
+        window.Events.emit('server:cron_job_updated', data);
+        break;
+
+      case 'cron_job_deleted':
+        window.Events.emit('server:cron_job_deleted', data);
+        break;
+
+      case 'cron_job_error':
+        window.Events.emit('server:cron_job_error', data);
+        break;
 
       case 'current_model_setting':
       case 'current_model_settings':
@@ -689,6 +720,13 @@
         : Promise.reject(new Error('Failed to queue join_chat.'));
     },
 
+    sendCronJobRequest(payload) {
+      const ok = sendToServer(payload);
+      return ok
+        ? Promise.resolve()
+        : Promise.reject(new Error('WebSocket is not connected.'));
+    },
+
     startFileUpload(metadata) {
       const ok = sendToServer({
         type: 'start_file_upload',
@@ -866,5 +904,6 @@
     finishFileUpload: (fileId, encoding) => backend.finishFileUpload(fileId, encoding),
     cancelFileUpload: (fileId) => backend.cancelFileUpload(fileId),
     sendTranscriptionAudio: (blob) => backend.sendTranscriptionAudio(blob),
+    sendCronJobRequest: (payload) => backend.sendCronJobRequest(payload),
   };
 })();

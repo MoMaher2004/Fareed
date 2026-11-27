@@ -68,7 +68,7 @@ class AbstractModel(ABC):
             tool = None
             
             history = cls.formate_history(history)
-            cprint(history[2:], "yellow")
+            # cprint(history[2:], "yellow")
             cls.stop_current_stream = False
             cls.current_stream = await cls.client.chat.completions.create(
                 model=cls.name,

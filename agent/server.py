@@ -27,6 +27,7 @@ from tools.OpenAI_STT import OpenAI_STT
 import hashlib
 import os
 import uuid
+from cronJobRunner import init as init_schedular, add_cron_job, get_cron_job, get_job_runs, get_cron_job_form, update_cron_job, delete_cron_job, cron_job_list
 
 app = FastAPI()
 
@@ -36,6 +37,7 @@ default_tool_schema = [Tool.tools_pack_schema(), *Notebook.schema(), *Instructio
 async def startup():
     await DB.init()
     await startup_summarizer()
+    await init_schedular()
 
 
 BASE_DIR = Path(__file__).resolve().parent
@@ -561,34 +563,28 @@ async def websocket_endpoint(websocket: WebSocket):
                 async for _ in start_chat_loop(chat_id, tools_schema=tools_schema, llm_client=model_sessions[client_id]):
                     if _['type'] == 'update_settings':
                         tools_schema = _['tools_schema']
-
             elif event_type == "get_chats_list":
                 chats = await Chat.get_chats()
                 await websocket.send_json({"type": "chats_list", "chats": chats})
                 await asyncio.sleep(0)
-
             elif event_type == "update_chat_title":
                 title = data.get('title')
                 chat_id = data.get('chat_id')
                 await Chat.update_title(chat_id, title)
                 await global_broadcast("update_chat_title", {"title": title, "chat_id": chat_id})
-
             elif event_type == "toggle_pinning_chat":
                 chat_id = data.get('chat_id')
                 await Chat.toggle_pinning_chat(chat_id)
                 await global_broadcast("toggle_pinning_chat", {"chat_id": chat_id})
-
             elif event_type == "delete_chat":
                 chat_id = data.get('chat_id')
                 await Chat.delete_chat(chat_id)
                 await global_broadcast("delete_chat", {"chat_id": chat_id})
-
             elif event_type == "delete_instruction":
                 instruction_id = data.get('id')
                 await Instruction.delete_instruction(instruction_id)
                 instructions_list = await Instruction.get_instructions_list()
                 await global_broadcast("instructions_list", {"instructions": instructions_list})
-
             elif event_type == "add_instruction":
                 name = data.get('name')
                 instructions = data.get('instructions')
@@ -597,7 +593,6 @@ async def websocket_endpoint(websocket: WebSocket):
                 await Instruction.add_instruction(name=name, instructions=instructions, keywords=keywords, descriptions=embeddings)
                 instructions_list = await Instruction.get_instructions_list()
                 await global_broadcast("instructions_list", {"instructions": instructions_list})
-
             elif event_type == "stop_current_stream":
                 await model_sessions[client_id].stop_stream()
             elif event_type == "update_model_settings":
@@ -610,7 +605,6 @@ async def websocket_endpoint(websocket: WebSocket):
                 except Exception as e:
                     await websocket.send_json({"type": "error", "content": traceback.print_exc()})
                     await asyncio.sleep(0)
-
             elif event_type == "remove_chat_session":
                 asyncio.create_task(cleanup_chat_when_empty(user_sessions.get(client_id)))
                 user_sessions.pop(client_id, None)
@@ -686,7 +680,99 @@ async def websocket_endpoint(websocket: WebSocket):
                 )
                 result["type"] = "transcription"
                 await websocket.send_json(result)
-
+            elif event_type == "execute_cron_job":
+                job_id = data.get("id")
+                results = await Tool.execute_job(id)
+                await websocket.send_json(results)
+            elif event_type == "add_cron_job":
+                pirority_map = {'very low': 1,'low': 2,'medium': 3,'high': 4,'very high':5}
+                name = data['name']
+                description = data['description']
+                enabled = data['enabled']
+                priority = pirority_map[data['priority'].lower()]
+                workflow_config = data['workflow_config']
+                misfire_policy = data['misfire_policy']
+                repeatation_expression = data['repeatation_expression']
+                window_minutes = data['window_minutes']
+                max_runs = data['max_runs']
+                await add_cron_job(
+                    name,
+                    description,
+                    enabled,
+                    priority,
+                    workflow_config,
+                    misfire_policy,
+                    repeatation_expression,
+                    window_minutes,
+                    max_runs
+                )
+                await websocket.send_json({"type": "cron_job_added"})
+                await asyncio.sleep(0)
+            elif event_type == "get_cron_job":
+                job_id = data["id"]
+                job = await get_cron_job(job_id)
+                await websocket.send_json({"type": "cron_job_to_review", **job})
+                await asyncio.sleep(0)
+            elif event_type == "get_cron_job_form":
+                await websocket.send_json({"type": "cron_job_form", **get_cron_job_form()})
+                await asyncio.sleep(0)
+            elif event_type == "get_job_runs":
+                job_id = data["id"]
+                filters = data["filters"]
+                runs = await get_job_runs(job_id)
+                await websocket.send_json({"type": "cron_job_runs", "runs": runs})
+                await asyncio.sleep(0)
+            elif event_type == "update_cron_job":
+                pirority_map = {'very low': 1,'low': 2,'medium': 3,'high': 4,'very high':5}
+                job_id = data['id']
+                name = data['name']
+                description = data['description']
+                enabled = data['enabled']
+                priority = pirority_map[lower(data['priority'])]
+                workflow_config = data['workflow_config']
+                misfire_policy = data['misfire_policy']
+                repeatation_expression = data['repeatation_expression']
+                window_minutes = data['window_minutes']
+                max_runs = data['max_runs']
+                job = await add_cron_job(
+                    job_id,
+                    name,
+                    description,
+                    enabled,
+                    priority,
+                    workflow_config,
+                    misfire_policy,
+                    repeatation_expression,
+                    window_minutes,
+                    max_runs
+                )
+                await websocket.send_json({"type": "cron_job_updated", **job})
+                await asyncio.sleep(0)
+            elif event_type == "delete_cron_job":
+                job_id = data['id']
+                job = await delete_cron_job(job_id)
+                await websocket.send_json({"type": "cron_job_deleted", **job})
+                await asyncio.sleep(0)
+            elif event_type == "get_cron_job_list":
+                sort_map = {
+                    "name": "name",
+                    "name_reverse": "name DESC",
+                    "enabled": "enabled",
+                    "enabled_reverse": "enabled DESC",
+                    "priority": "priority",
+                    "priority_reverse": "priority DESC",
+                    "status": "status",
+                    "status_reverse": "status DESC",
+                    "starts_at": "starts_at",
+                    "starts_at_reverse": "starts_at DESC"
+                }
+                limit = data.get('limit', 10)
+                offset = (data.get('page', 1) - 1) * limit
+                sort = data.get("sort", "next run")
+                search = data.get('search', "").split()
+                jobs = await cron_job_list(limit, offset, sort, search)
+                await websocket.send_json({"type": "cron_job_list", "jobs": jobs})
+                await asyncio.sleep(0)
     except Exception as e:
         cprint(traceback.print_exc(), "red")
     finally:

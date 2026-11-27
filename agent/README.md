@@ -23,6 +23,16 @@
 - make command/code controllers stick at top of page
 - add cost calculator
 
+## Instructions to be added
+
+- web features extraction
+- search online
+-
+
 ## Security vulnerabilities
 
 - file uuid is generated in frontend
+
+## Next update
+
+- make planner execution concurrent

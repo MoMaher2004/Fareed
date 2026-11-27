@@ -34,6 +34,7 @@
     window.Instructions.init();
     window.FileUpload.init();
     window.FileUploadIndicator.init();
+    window.Automations.init();
 
     if (window.visualViewport) {
       const setAppHeight = () => {
