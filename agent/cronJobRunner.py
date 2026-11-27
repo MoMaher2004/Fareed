@@ -144,7 +144,7 @@ async def planner(workflow_config):
     links = workflow_config['links']
     
     def calculate_task_dependency(task):
-        dependencies = [link['source'] for link in links if results.get(link['source']) == None or results.get(link['source'])['status'] != 'success']
+        dependencies = [link['source'] for link in links if (results.get(link['source']) == None or results.get(link['source'])['status'] != 'success') and link["target"] == task["id"]]
         task['dependencies'] = dependencies
 
     async def execute_task(task):
@@ -179,7 +179,7 @@ async def planner(workflow_config):
         calculate_task_dependency(task)
     
     while True:
-        tasks_2b_executed = [t for t in tasks if len(t['dependencies']) == 0]
+        tasks_2b_executed = [t for t in tasks if len(t['dependencies']) == 0 and t['id'] not in results.keys()]
         if len(tasks_2b_executed) == 0: break
         for t in tasks_2b_executed:
             results[t['id']] = await execute_task(t)
@@ -297,7 +297,7 @@ async def add_cron_job(
             )
             row = await cursor.fetchone()
             job_id = row["id"]
-    await save_next_run(id, decrease=False)
+    await save_next_run(job_id, decrease=False)
 
 async def get_job_runs(job_id, filter=[]):
     async with DB.connection() as conn:
