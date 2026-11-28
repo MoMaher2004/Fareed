@@ -46,16 +46,20 @@ class AbstractModel(ABC):
             if m['role'] == 'tool':
                 if 'status' in m: del m['status']
                 if 'full_content' in m: del m['full_content']
-            if m['role'] == 'assistant':
-                if m.get('tool_calls') and len(m.get('tool_calls')) > 0:
-                    for tc in m['tool_calls']:
-                        tc['function'] = {
-                            'name': tc.get('name'),
-                            'arguments': str(tc.get('arguments'))
-                        }
-                if m.get('reasoning'):
-                    m['reasoning_content'] = m['reasoning']
-                    del m['reasoning']
+            if m["role"] == "assistant":
+                if m.get("tool_calls"):
+                    for tc in m["tool_calls"]:
+                        if "function" not in tc:
+                            tc["function"] = {
+                                "name": tc.pop("name"),
+                                "arguments": json.dumps(
+                                    tc.pop("arguments"),
+                                    ensure_ascii=False
+                                )
+                            }
+
+                if m.get("reasoning"):
+                    m["reasoning_content"] = m.pop("reasoning")
         return history
 
     @classmethod
@@ -139,16 +143,15 @@ class AbstractModel(ABC):
     @classmethod
     async def chat(cls, history, tools_schema=[], effort=None):
         try:
-            toolsSchema = tools_schema
-
             history = cls.formate_history(history)
+            tool_options = {"tools": tools_schema} if cls.tool_usage and tools_schema else {}
 
             response = await cls.client.chat.completions.create(
                 model=cls.name,
                 messages=history,
-                tools=toolsSchema,
                 stream=False,
-                reasoning_effort=effort
+                reasoning_effort=effort,
+                **tool_options,
             )
 
             message = response.choices[0]

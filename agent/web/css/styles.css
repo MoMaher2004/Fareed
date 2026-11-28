@@ -2035,3 +2035,16 @@ min-width: 100px;
 .drawflow-node.collapsed .node-condition-group {
   display: none;
 }
+
+/* Ensure confirmation modals appear above the Automations window */
+.modal {
+  z-index: 2600 !important;
+}
+
+.modal-backdrop {
+  z-index: 2550 !important;
+}
+
+.modal-backdrop.show {
+  opacity: 0.5;
+}

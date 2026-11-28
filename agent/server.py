@@ -2,7 +2,7 @@ from dotenv import load_dotenv
 
 load_dotenv()  # Load .env (DB credentials, API keys) before any module reads os.getenv()
 
-from fastapi import FastAPI, WebSocket, HTTPException
+from fastapi import FastAPI, WebSocket, WebSocketDisconnect, HTTPException
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
 import json
@@ -17,7 +17,6 @@ from utils.system_message import system_message
 from tools.DB import DB, dict_row
 import traceback
 from tools.Tool import Tool
-from termcolor import cprint
 from utils.Parser import Parser
 from tools.summarizer import summarizer, startup_summarizer, generate_title
 from tools.notebook import Notebook
@@ -27,7 +26,7 @@ from tools.OpenAI_STT import OpenAI_STT
 import hashlib
 import os
 import uuid
-from cronJobRunner import init as init_schedular, add_cron_job, get_cron_job, get_job_runs, get_cron_job_form, update_cron_job, delete_cron_job, cron_job_list
+from cronJobRunner import init as init_schedular, add_cron_job, get_cron_job, get_job_runs, get_cron_job_form, update_cron_job, delete_cron_job, cron_job_list, execute_cron_job
 
 app = FastAPI()
 
@@ -405,23 +404,25 @@ def byte_type_map(b):
 async def websocket_endpoint(websocket: WebSocket):
     await websocket.accept()
     client_id = id(websocket)
-    active_connections[client_id] = websocket
-    model = "gpt-5.6-luna"
-    effort = LLMClient.models[model].efforts[0]
-    model_sessions[client_id] = LLMClient(model_name=model, reasoning_effort=effort)
-    tools_schema = []
-    await websocket.send_json({"type": "models_list", "models": {n: m.efforts for n, m in LLMClient.models.items()}})
-    await websocket.send_json({"type": "current_model_setting", "model": model, "effort": effort})
-    instructions_list = await Instruction.get_instructions_list()
-    await websocket.send_json({"type": "instructions_list", "instructions": instructions_list})
-    await asyncio.sleep(0)
-
     try:
+        model = "gpt-5.6-luna"
+        effort = LLMClient.models[model].efforts[0]
+        model_sessions[client_id] = LLMClient(model_name=model, reasoning_effort=effort)
+        active_connections[client_id] = websocket
+        tools_schema = []
+        await websocket.send_json({"type": "models_list", "models": {n: m.efforts for n, m in LLMClient.models.items()}})
+        await websocket.send_json({"type": "current_model_setting", "model": model, "effort": effort})
+        instructions_list = await Instruction.get_instructions_list()
+        await websocket.send_json({"type": "instructions_list", "instructions": instructions_list})
+        await asyncio.sleep(0)
+
         chats = await Chat.get_chats()
         await websocket.send_json({"type": "chats_list", "chats": chats})
         await asyncio.sleep(0)
         while True:
             data = await websocket.receive()
+            if data["type"] == "websocket.disconnect":
+                break
             event_type = None
             if data.get("text") is not None:
                 data = json.loads(data["text"])
@@ -681,9 +682,16 @@ async def websocket_endpoint(websocket: WebSocket):
                 result["type"] = "transcription"
                 await websocket.send_json(result)
             elif event_type == "execute_cron_job":
-                job_id = data.get("id")
-                results = await Tool.execute_job(id)
-                await websocket.send_json(results)
+                job_id = data["id"]
+
+                results = await execute_cron_job(job_id)
+                runs = await get_job_runs(job_id)
+
+                await websocket.send_json({
+                    "type": "cron_job_runs",
+                    "id": job_id,
+                    "runs": runs
+                })
             elif event_type == "add_cron_job":
                 pirority_map = {'very low': 1,'low': 2,'medium': 3,'high': 4,'very high':5}
                 name = data['name']
@@ -728,13 +736,13 @@ async def websocket_endpoint(websocket: WebSocket):
                 name = data['name']
                 description = data['description']
                 enabled = data['enabled']
-                priority = pirority_map[lower(data['priority'])]
+                priority = pirority_map[data['priority'].lower()]
                 workflow_config = data['workflow_config']
                 misfire_policy = data['misfire_policy']
                 repeatation_expression = data['repeatation_expression']
                 window_minutes = data['window_minutes']
                 max_runs = data['max_runs']
-                job = await add_cron_job(
+                job = await update_cron_job(
                     job_id,
                     name,
                     description,
@@ -773,17 +781,14 @@ async def websocket_endpoint(websocket: WebSocket):
                 jobs = await cron_job_list(limit, offset, sort, search)
                 await websocket.send_json({"type": "cron_job_list", "jobs": jobs})
                 await asyncio.sleep(0)
-    except Exception as e:
-        cprint(traceback.print_exc(), "red")
+    except WebSocketDisconnect:
+        pass
+    except Exception:
+        traceback.print_exc()
     finally:
-        chat_id = user_sessions.get(client_id)
-
-        if client_id in user_sessions:
-            user_sessions.pop(client_id, None)
-
-        if client_id in active_connections:
-            del active_connections[client_id]
-            del model_sessions[client_id]
+        chat_id = user_sessions.pop(client_id, None)
+        active_connections.pop(client_id, None)
+        model_sessions.pop(client_id, None)
 
         if chat_id is not None and chat_id in histories:
             asyncio.create_task(cleanup_chat_when_empty(chat_id))
